@@ -192,6 +192,7 @@
     <div class="grp"><button class="tool" id="btnPrint" title="이 반 학생마다 한 쪽: 최종 글 + 점수표 (인쇄 창에서 PDF 로 저장)">점수 붙은 제출물 인쇄</button>
       <label class="pcheck" title="인쇄에 오류로 센 표시를 칠해서 넣습니다"><input type="checkbox" id="prMarks" checked> 센 표시</label></div>
     <div class="seg" role="group" aria-label="엑셀 내려받기"><span>엑셀</span><button class="tool" id="btnXlsxCls">이 반</button><button class="tool" id="btnXlsx" title="총괄 + 반마다 시트">전체</button></div>
+    <button class="tool" id="btnNeis" hidden>나이스 업로드 서식 받기</button>
   </div>
 </div>
 <div id="msg"></div>
@@ -321,7 +322,7 @@ async function send(params) {
   return JSON.parse(await r.text());
 }
 
-let ALL = [], cls = localStorage.getItem("g_cls") || "", cur = null, saveTimer = null;
+let ALL = [], FORMS = {}, cls = localStorage.getItem("g_cls") || "", cur = null, saveTimer = null;
 
 async function load() {
   if (!KEY) { $("msg").innerHTML = '<div class="err">주소 뒤에 #k=열쇠 가 없습니다. 받은 채점 주소 그대로 여세요.</div>'; $("fresh").textContent = ""; return; }
@@ -332,6 +333,7 @@ async function load() {
   if (d.error) { $("fresh").textContent = ""; $("msg").innerHTML = '<div class="err">' + (d.error === "BAD_KEY" ? "열쇠가 맞지 않습니다." : "서버 오류: " + esc(d.error)) + "</div>"; return; }
   $("msg").innerHTML = "";
   ALL = d.students || [];
+  FORMS = (d.forms && typeof d.forms === "object") ? d.forms : {};
   const classes = [...new Set(ALL.map((s) => s.c))].sort();
   if (!classes.includes(cls)) cls = classes[0] || "";
   $("tabs").innerHTML = classes.map((c) => '<button data-c="' + esc(c) + '" class="' + (c === cls ? "on" : "") + '">' + esc(c) + (/^\d+$/.test(c) ? "반" : "") + '<span class="n">' + ALL.filter((s) => s.c === c).length + "</span></button>").join("");
@@ -347,6 +349,9 @@ function list() {
   const doneN = sc.filter((x) => x.total !== null).length;
   $("clsInfo").innerHTML = "<b>채점 끝 " + doneN + " / " + rs.length + "명</b>오류 수 입력 남음 " + need + "명" + (noMark ? " · AI 표시 기다리는 글 " + noMark + "개" : "");
   $("meter").style.width = (rs.length ? Math.round(doneN / rs.length * 100) : 0) + "%";
+  const f = FORMS[cls];   // 그 반 나이스 업로드 서식이 서버에 있을 때만
+  $("btnNeis").hidden = !f;
+  if (f) $("btnNeis").title = "이 반 명단과 올라온 글 " + (Number(f.n) || 0) + "개로 나이스 과목세특 업로드 서식을 만듭니다" + (f.at ? " (" + when(f.at) + ")" : "");
   $("list").innerHTML = rs.map((s, i) => {
     const x = sc[i], kind = !x.submitted ? "none" : x.pending ? "need" : "done";
     const st = !x.submitted ? (s.ph ? "최종 미제출" : "미응시") : x.pending ? "오류 수 입력" : "채점 끝" + (x.adjSum ? " · 가감 " + (x.adjSum > 0 ? "+" : "") + x.adjSum : "");
@@ -594,6 +599,52 @@ $("btnPrint").onclick = () => {
     "</style></head><body>" + (pages || "학생이 없습니다") + "</body></html>");
   w.document.close();
   setTimeout(() => { try { w.print(); } catch (e) {} }, 400);
+};
+
+/* ── 나이스 업로드 서식: 그 반 명단(반/번호·성명) + 선생님 PC 가 올려 둔 학번별 글 → 나이스 과목세특 업로드 서식 그대로 ──
+   1행 11칸·시트 이름·칸 너비는 나이스에서 내려받은 서식과 같게. 학생개인번호는 이 자료에 없어 빈칸(#3807). 모든 칸은 글자(@). */
+const NEIS = { year: "2026", term: "2", subject: "공통영어2", code: "0003000028", status: "재학", sheet: "과목별세부능력및특기사항" };
+const NEIS_HEAD = ["학년도", "학기", "학년", "학생개인번호", "과목", "과목코드", "반/번호", "성명", "학적변동\r\n구분", "세부능력 및 특기사항", "영재·발명교육 기록사항"];
+const NEIS_WIDTH = [7.1, 7.1, 7.1, 11.4, 7.1, 7.1, 14.3, 14.3, 11.4, 57.1, 28.6];
+function neisRows(list, items) {
+  const seen = new Set();
+  return list.filter((s) => /^\d{5}$/.test(s.sid) && !seen.has(s.sid) && seen.add(s.sid))
+    .sort((a, b) => Number(a.sid) - Number(b.sid))
+    .map((s) => [NEIS.year, NEIS.term, s.sid[0], "", NEIS.subject, NEIS.code, Number(s.sid.slice(1, 3)) + "/" + Number(s.sid.slice(3)), s.nm, NEIS.status, String(items[s.sid] || ""), ""]);
+}
+function neisXlsx(rows) {
+  const NS = "http://schemas.openxmlformats.org/";
+  const cell = (v, ref) => v === "" ? '<c r="' + ref + '" s="1"/>' : '<c r="' + ref + '" s="1" t="inlineStr"><is><t xml:space="preserve">' + xe(v).replace(/\r/g, "&#13;") + "</t></is></c>";
+  const body = [NEIS_HEAD].concat(rows).map((row, r) => '<row r="' + (r + 1) + '">' + row.map((v, c) => cell(String(v), col(c) + (r + 1))).join("") + "</row>").join("");
+  const sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="' + NS + 'spreadsheetml/2006/main"><dimension ref="A1:K' + (rows.length + 1) + '"/><cols>' +
+    NEIS_WIDTH.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>').join("") + "</cols><sheetData>" + body + "</sheetData></worksheet>";
+  return zip([
+    ["[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="' + NS + 'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'],
+    ["_rels/.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="' + NS + 'package/2006/relationships"><Relationship Id="rId1" Type="' + NS + 'officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+    ["xl/workbook.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="' + NS + 'spreadsheetml/2006/main" xmlns:r="' + NS + 'officeDocument/2006/relationships"><sheets><sheet name="' + NEIS.sheet + '" sheetId="1" r:id="rId1"/></sheets></workbook>'],
+    ["xl/_rels/workbook.xml.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="' + NS + 'package/2006/relationships"><Relationship Id="rId1" Type="' + NS + 'officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="' + NS + 'officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+    ["xl/styles.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="' + NS + 'spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="맑은 고딕"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf/><xf numFmtId="49" applyNumberFormat="1"/></cellXfs></styleSheet>'],
+    ["xl/worksheets/sheet1.xml", sheet]
+  ]);
+}
+$("btnNeis").onclick = async () => {
+  const b = $("btnNeis"), c = cls, list = rows();
+  b.disabled = true;
+  try {
+    const d = await ask({ action: "nform", k: KEY, c: c });
+    if (!d.ok || !d.items || typeof d.items !== "object") { note(d.error === "NONE" ? "이 반은 올라온 글이 없습니다" : "받지 못했습니다. 새로 고침 뒤 다시 눌러 주세요"); return; }
+    const t = neisRows(list, d.items);
+    if (!t.length) { note("이 반 학생이 없습니다"); return; }
+    const m = /^(\d)학년 (\d{1,2})반$/.exec(c) || /^(\d)(\d{2})$/.exec(c), ban = m ? Number(m[2]) : "";
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(neisXlsx(t));
+    a.download = NEIS.year + "_" + NEIS.term + "학기_" + (m ? m[1] : t[0][2]) + "학년_" + ban + "_" + NEIS.subject + "_과목세특_1.xlsx";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    const miss = t.filter((r) => !r[9]).length;
+    if (miss) note("글이 없는 학생 " + miss + "명은 빈칸으로 두었습니다");
+  } catch (e) { note("서버에 닿지 못했습니다. 잠시 뒤 다시 눌러 주세요"); }
+  finally { b.disabled = false; }
 };
 
 /* ── 엑셀 (.xlsx, 라이브러리 없이) ── */

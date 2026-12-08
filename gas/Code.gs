@@ -142,6 +142,7 @@ function handlePost(e) {
     if (p.action === "roster") return textOut(putRoster(p.k || "", p.rows || ""));   // 교사 열쇠로 확인 (학생 token 아님)
     if (p.action === "gradeSave") return jsonText(gradeSave(p));                      // 채점 페이지: 오류 수·고친 점수·메모
     if (p.action === "gradeMarks") return jsonText(gradeMarks(p));                    // 선생님 PC(업무 어시스턴트)의 Claude 표시
+    if (p.action === "nformPut") return jsonText(nformPut(p));                        // 선생님 PC: 반마다 학번별 글 → 채점 화면이 나이스 서식으로 (#3801)
     if (p.action === "fix") return jsonText(adminFix(p));                              // 선생님 정리 (Admin.gs, 교사 열쇠)
     if (CFG.token && p.token !== CFG.token) return textOut("BAD_TOKEN");
 
@@ -251,6 +252,7 @@ function getAction(p) {
     // 선생님 현황 화면은 학생용 token 이 아니라 자기 열쇠(k)로 확인합니다. 그래서 token 검사보다 먼저 봅니다.
     if (p.action === "monitor") out = monitorData(p.cls || "", p.k || "");
     else if (p.action === "grade") out = gradeData(p.cls || "", p.k || "");       // 채점(선생님 PC의 업무 어시스턴트): 읽기만
+    else if (p.action === "nform") out = nformGet(p);                             // 채점 화면: 그 반 나이스 업로드 서식 받기
     else if (p.action === "takeover") out = takeover(p.sid, p.kp, p.k || "");   // 현황 화면의 "기존 기록 잇기"
     else if (p.action === "ovtick") out = overviewTick(p.k || "");               // 현황 화면이 1분마다 따로 부름
     else if (p.action === "tcmd") out = teacherCommand(p);                         // 현황 화면에서 학생에게 보내는 조작
@@ -1788,9 +1790,78 @@ function gradeData(cls, key) {
     logError("채점용 읽기", e, "");
     return { error: "READ_FAIL" };
   }
+  try { out.forms = nformList(); } catch (e) { out.forms = {}; logError("업로드 서식 목록", e, ""); }
   return out;
 }
 
+/* ── 나이스 업로드 서식 글 (2026-12-08, 교장실 #3801·#3807) ──
+   선생님 PC 의 tools/nform_upload.py 가 반마다 학번별 글({학번: 글})을 올려 두면(action=nformPut, 교사 열쇠)
+   채점 화면의 그 반 탭이 그 반 명단(반/번호·성명)과 합쳐 나이스 과목세특 업로드 서식(.xlsx)을 만듭니다(action=nform 으로 글을 받음).
+   '업로드 서식' 탭에 반마다 한 줄. 이름·학생개인번호는 받지도 적지도 않습니다(명단은 이미 있는 자료로). */
+const NFORM_HEAD = ["반", "글(JSON 학번→글)", "올린 시각"];
+const NFORM_MAX = 48000;   // 칸 하나 50,000자 한도 안
+const NFORM_TEXT_MAX = 2000;
+function nformSheet(create) {
+  const ss = logBook();
+  let sh = ss.getSheetByName("업로드 서식");
+  if (!sh && create) {
+    sh = ss.insertSheet("업로드 서식");
+    sh.getRange(1, 1, 1, NFORM_HEAD.length).setValues([NFORM_HEAD]).setFontWeight("bold");
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function nformRows(sh) {
+  const out = {};
+  if (!sh || sh.getLastRow() < 2) return out;
+  sh.getRange(2, 1, sh.getLastRow() - 1, NFORM_HEAD.length).getValues().forEach((r, i) => {
+    const c = String(r[0] || "").trim();
+    let items = {};
+    try { items = JSON.parse(String(r[1] || "{}")) || {}; } catch (e) { items = {}; }
+    if (c) out[c] = { row: i + 2, items: (items && typeof items === "object" && !Array.isArray(items)) ? items : {}, at: ms(r[2]) };
+  });
+  return out;
+}
+function nformList() {   // 채점 읽기에 붙임: 글이 올라온 반과 글 수·시각만 (글은 nform 으로 따로)
+  const rows = nformRows(nformSheet(false)), out = {};
+  Object.keys(rows).forEach((c) => { const n = Object.keys(rows[c].items).length; if (n) out[c] = { n: n, at: rows[c].at }; });
+  return out;
+}
+function nformGet(p) {
+  if (!gradeKeyOk(p.k)) return { error: "BAD_KEY" };
+  const r = nformRows(nformSheet(false))[String(p.c || "").trim()];
+  if (!r || !Object.keys(r.items).length) return { error: "NONE" };
+  return { ok: true, items: r.items, at: r.at };
+}
+function nformPut(p) {
+  if (!gradeKeyOk(p.k)) return { error: "BAD_KEY" };
+  const c = String(p.c || "").trim();
+  if (!/^\d학년 \d{1,2}반$/.test(c)) return { error: "BAD_CLASS" };
+  if (String(p.items || "").length > NFORM_MAX) return { error: "TOO_BIG" };
+  let items;
+  try { items = JSON.parse(String(p.items || "")); } catch (e) { return { error: "BAD_ITEMS" }; }
+  if (!items || typeof items !== "object" || Array.isArray(items)) return { error: "BAD_ITEMS" };
+  const clean = {};
+  for (const sid of Object.keys(items)) {
+    if (!/^\d{5}$/.test(sid) || classOf(sid) !== c) return { error: "BAD_SID" };   // 다른 반 학번이 섞이면 통째로 거절
+    const t = String(items[sid] == null ? "" : items[sid]).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, "").trim();
+    if (t.length > NFORM_TEXT_MAX) return { error: "TOO_LONG" };
+    if (t) clean[sid] = t;
+  }
+  if (!Object.keys(clean).length) return { error: "EMPTY" };
+  const json = JSON.stringify(clean);
+  if (json.length > NFORM_MAX) return { error: "TOO_BIG" };
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return { error: "BUSY" };
+  try {
+    const sh = nformSheet(true), rows = nformRows(sh);
+    const vals = [[c, json, new Date()]];
+    if (rows[c]) sh.getRange(rows[c].row, 1, 1, NFORM_HEAD.length).setValues(vals);
+    else sh.appendRow(vals[0]);
+    SpreadsheetApp.flush();
+    return { ok: true, c: c, n: Object.keys(clean).length };
+  } finally { lock.releaseLock(); }
+}
 /* "채점" 탭: 학번 한 줄씩. 채점 페이지(docs/grade.html)가 쓰는 칸과 선생님 PC의 Claude 가 쓰는 칸이 따로입니다.
    점수 자체는 적지 않습니다(페이지가 규칙으로 계산). 적는 것은 사람이 정한 값과 AI 표시뿐입니다. */
 const GRADE_HEAD = ["학번", "이름", "오류 수", "점수 고침(JSON)", "메모", "AI 표시(JSON)", "AI 표시 시각", "고친 시각", "가감(JSON)", "오류로 센 표시(JSON)"];

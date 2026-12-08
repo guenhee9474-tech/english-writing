@@ -32,6 +32,9 @@ DB = {
     "10201": dict(c="102", sid="10201", nm="최민준", ph="done", dup=False, dr=1, fn=2, final="One two. Three four. Five six.", pdf="", g=None),
 }
 saves = []
+# 나이스 업로드 서식: 101반만 학번별 글이 올라와 있음 (10102 는 글 없음 → 빈칸). 글에 <, &, 줄바꿈을 섞음
+NFORM = {"101": {"10101": "학교 공간의 문제를 찾아 <개선안> & 제안함.", "10103": "둘째 글.", "10104": "셋째 글."}}
+FORMS = {c: {"n": len(v), "at": 1765000000000} for c, v in NFORM.items()}
 
 
 def mock(route):
@@ -53,7 +56,13 @@ def mock(route):
             out = {"ok": True, "g": g}
     else:
         q = urllib.parse.parse_qs(urllib.parse.urlparse(req.url).query)
-        out = {"ok": True, "students": list(DB.values())} if q.get("k", [""])[0] == KEY else {"error": "BAD_KEY"}
+        if q.get("k", [""])[0] != KEY:
+            out = {"error": "BAD_KEY"}
+        elif q.get("action", [""])[0] == "nform":
+            c = q.get("c", [""])[0]
+            out = {"ok": True, "items": NFORM[c], "at": 1} if c in NFORM else {"error": "NONE"}
+        else:
+            out = {"ok": True, "students": list(DB.values()), "forms": FORMS}
     route.fulfill(status=200, content_type='application/json', headers={"Access-Control-Allow-Origin": "*"}, body=json.dumps(out))
 
 
@@ -158,6 +167,29 @@ with sync_playwright() as p:
     z2 = zipfile.ZipFile(io.BytesIO(open(d2.value.path(), 'rb').read()))
     check('이 반 엑셀: 지금 반 시트 하나, 그 반 학생만, 파일 이름에 반', d2.value.suggested_filename.startswith('수행평가_채점_101반') and len([n for n in z2.namelist() if n.startswith('xl/worksheets/')]) == 1
           and '101반' in z2.read('xl/workbook.xml').decode() and '최민준' not in z2.read('xl/worksheets/sheet1.xml').decode())
+    check('나이스 업로드 서식 단추: 파일 있는 101반에서만 보임', pg.is_visible('#btnNeis'))
+    with pg.expect_download() as d3:
+        pg.click('#btnNeis')
+    import openpyxl
+    import tempfile
+    nx = os.path.join(tempfile.mkdtemp(), d3.value.suggested_filename); d3.value.save_as(nx)
+    nb = openpyxl.load_workbook(nx)
+    ws = nb.worksheets[0]
+    t = [[c.value for c in r] for r in ws.iter_rows()]
+    check('나이스 서식: 파일 이름이 나이스 내려받기와 같은 꼴', d3.value.suggested_filename == '2026_2학기_1학년_1_공통영어2_과목세특_1.xlsx', d3.value.suggested_filename)
+    check('나이스 서식: 시트 하나 과목별세부능력및특기사항, 1행 11칸 그대로', nb.sheetnames == ['과목별세부능력및특기사항'] and t[0] == ['학년도', '학기', '학년', '학생개인번호', '과목', '과목코드', '반/번호', '성명', '학적변동\r\n구분', '세부능력 및 특기사항', '영재·발명교육 기록사항'], t[0])
+    check('나이스 서식: 그 반 학생 4명 번호순, 반/번호·성명은 채점 자료, 학생개인번호 빈칸',
+          len(t) == 5 and [r[6] for r in t[1:]] == ['1/1', '1/2', '1/3', '1/4'] and t[1][7] == '김하늘' and t[3][7] == '<i>박</i>' and all(r[3] in (None, '') for r in t[1:]), t[1:])
+    check('나이스 서식: 글은 학번대로 그대로(<·& 그대로), 글 없는 학생은 빈칸', t[1][9] == NFORM['101']['10101'] and t[2][9] in (None, '') and t[3][9] == '둘째 글.', [r[9] for r in t[1:]])
+    check('나이스 서식: 학년도·학기·학년·과목·과목코드·재학, 모든 칸 글자(@)', t[1][:3] == ['2026', '2', '1'] and t[1][4:6] == ['공통영어2', '0003000028'] and t[1][8] == '재학'
+          and ws['J2'].number_format == '@' and ws['A2'].number_format == '@' and round(ws.column_dimensions['J'].width, 1) == 57.1)
+    proc = __import__('subprocess').run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'nform_upload.py'), nx, '--dry'], capture_output=True, text=True, encoding='utf-8')
+    check('만든 파일을 올리기 도구 검사에 넣으면 통과(같은 서식)', '검사 통과: 1학년 1반 · 학생 4명 · 글 3개' in proc.stdout, proc.stdout + proc.stderr)
+    body0 = pg.inner_text('body')
+    check("화면에 '예시·초안·AI 작성' 같은 말 없음 (단추 이름 중립)", not re.search(r'예시|초안|AI 작성|대신', pg.inner_text('#bar')), pg.inner_text('#bar'))
+    pg.click('#tabs button[data-c="102"]'); pg.wait_for_timeout(300)
+    check('파일 없는 102반에서는 단추 숨김', not pg.is_visible('#btnNeis'))
+    pg.click('#tabs button[data-c="101"]'); pg.wait_for_timeout(300)
     with ctx.expect_page() as w:
         pg.evaluate('window.print = () => {}')
         pg.click('#btnPrint')
