@@ -631,7 +631,7 @@ $("btnNeis").onclick = async () => {
   const b = $("btnNeis"), c = cls, list = rows();
   b.disabled = true;
   try {
-    const d = await ask({ action: "nform", k: KEY, c: c });
+    const d = await ask({ action: "nform", k: KEY, cls: c });
     if (!d.ok || !d.items || typeof d.items !== "object") { note(d.error === "NONE" ? "이 반은 올라온 글이 없습니다" : "받지 못했습니다. 새로 고침 뒤 다시 눌러 주세요"); return; }
     const t = neisRows(list, d.items);
     if (!t.length) { note("이 반 학생이 없습니다"); return; }

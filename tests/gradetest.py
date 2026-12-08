@@ -59,7 +59,7 @@ def mock(route):
         if q.get("k", [""])[0] != KEY:
             out = {"error": "BAD_KEY"}
         elif q.get("action", [""])[0] == "nform":
-            c = q.get("c", [""])[0]
+            c = q.get("cls", [""])[0]
             out = {"ok": True, "items": NFORM[c], "at": 1} if c in NFORM else {"error": "NONE"}
         else:
             out = {"ok": True, "students": list(DB.values()), "forms": FORMS}

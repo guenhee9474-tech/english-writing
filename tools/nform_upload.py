@@ -131,7 +131,7 @@ def run(args: list[str], dry: bool, ask=ai_marks.server) -> int:
     if not key:
         raise FormError("교사 열쇠가 없습니다 — 먼저 'py -3.12 tools/ai_marks.py --setup'")
     for f in forms:
-        res = ask("POST", {"action": "nformPut", "k": key, "c": f["c"], "items": json.dumps(f["items"], ensure_ascii=False)})
+        res = ask("POST", {"action": "nformPut", "k": key, "cls": f["c"], "items": json.dumps(f["items"], ensure_ascii=False)})
         if not res.get("ok"):
             raise FormError(f"{f['c']} 올리기 실패: {res.get('error') or '알 수 없음'}")
         print(f"올림: {f['c']} 글 {res.get('n')}개")

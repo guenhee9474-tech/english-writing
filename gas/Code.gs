@@ -1829,13 +1829,13 @@ function nformList() {   // 채점 읽기에 붙임: 글이 올라온 반과 글
 }
 function nformGet(p) {
   if (!gradeKeyOk(p.k)) return { error: "BAD_KEY" };
-  const r = nformRows(nformSheet(false))[String(p.c || "").trim()];
+  const r = nformRows(nformSheet(false))[String(p.cls || "").trim()];   // 이름표 c 는 구글이 400 으로 막음 → cls
   if (!r || !Object.keys(r.items).length) return { error: "NONE" };
   return { ok: true, items: r.items, at: r.at };
 }
 function nformPut(p) {
   if (!gradeKeyOk(p.k)) return { error: "BAD_KEY" };
-  const c = String(p.c || "").trim();
+  const c = String(p.cls || "").trim();
   if (!/^\d학년 \d{1,2}반$/.test(c)) return { error: "BAD_CLASS" };
   if (String(p.items || "").length > NFORM_MAX) return { error: "TOO_BIG" };
   let items;

@@ -61,8 +61,8 @@ empty = make("2026_2학기_1학년_6반_공통영어2_과목세특.xlsx", [row(6
 nu.run([str(good), str(empty)], dry=True, ask=fake)
 check("--dry 는 서버에 보내지 않음", sent == [])
 nu.run([str(good), str(empty)], dry=False, ask=fake)
-check("올리기: 글 있는 반만, nformPut·반·학번별 글만", len(sent) == 1 and sent[0]["action"] == "nformPut" and sent[0]["c"] == "1학년 5반"
-      and set(sent[0]) == {"action", "k", "c", "items"} and json.loads(sent[0]["items"]) == {"10501": "첫 글.", "10513": "셋째 글."}, sent)
+check("올리기: 글 있는 반만, nformPut·반·학번별 글만", len(sent) == 1 and sent[0]["action"] == "nformPut" and sent[0]["cls"] == "1학년 5반"
+      and set(sent[0]) == {"action", "k", "cls", "items"} and json.loads(sent[0]["items"]) == {"10501": "첫 글.", "10513": "셋째 글."}, sent)
 check("같은 반 파일이 둘이면 멈춤", "둘입니다" in err(lambda: nu.run([str(good), str(make("f.xlsx", [row(5, 2, "z")]))], dry=True, ask=fake)))
 def bad(method, params):
     return {"error": "BAD_SID"}
