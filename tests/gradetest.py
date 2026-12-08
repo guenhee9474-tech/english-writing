@@ -32,6 +32,7 @@ DB = {
     "10201": dict(c="102", sid="10201", nm="최민준", ph="done", dup=False, dr=1, fn=2, final="One two. Three four. Five six.", pdf="", g=None),
 }
 saves = []
+NF_GETS = []
 # 나이스 업로드 서식: 101반만 학번별 글이 올라와 있음 (10102 는 글 없음 → 빈칸). 글에 <, &, 줄바꿈을 섞음
 NFORM = {"101": {"10101": "학교 공간의 문제를 찾아 <개선안> & 제안함.", "10103": "둘째 글.", "10104": "셋째 글."}}
 FORMS = {c: {"n": len(v), "at": 1765000000000} for c, v in NFORM.items()}
@@ -59,6 +60,7 @@ def mock(route):
         if q.get("k", [""])[0] != KEY:
             out = {"error": "BAD_KEY"}
         elif q.get("action", [""])[0] == "nform":
+            NF_GETS.append(1)
             c = q.get("cls", [""])[0]
             out = {"ok": True, "items": NFORM[c], "at": 1} if c in NFORM else {"error": "NONE"}
         else:
@@ -93,6 +95,15 @@ with sync_playwright() as p:
     lst = pg.inner_text('#list')
     check('최종 안 낸 학생은 바로 총점 (16), 미응시는 0', '16' in lst and lst.strip().endswith('0'), lst)
 
+    pg.click('button[data-sid="10101"]'); pg.wait_for_timeout(600)
+    check("학생 화면 맨 위 '과세특 예시' 칸에 그 학생 글(글자 그대로, HTML 아님)", pg.inner_text('#paper .nf h3') == '과세특 예시' and pg.inner_text('#nfText') == NFORM['101']['10101']
+          and pg.locator('#nfText *').count() == 0 and pg.evaluate("document.querySelector('#paper').firstElementChild.className") == 'nf', pg.inner_text('#paper')[:120])
+    pg.click('button[data-sid="10102"]'); pg.wait_for_timeout(400)
+    check("글 없는 학생은 '없음'", pg.inner_text('#nfText') == '없음')
+    check('반 글은 한 번만 받아 둠', len(NF_GETS) == 1, len(NF_GETS))
+    pg.click('#tabs button[data-c="102"]'); pg.wait_for_timeout(200); pg.click('button[data-sid="10201"]'); pg.wait_for_timeout(300)
+    check('글이 없는 반은 칸 없음', pg.locator('#paper .nf').count() == 0)
+    pg.click('#tabs button[data-c="101"]'); pg.wait_for_timeout(200)
     pg.click('button[data-sid="10101"]'); pg.wait_for_timeout(300)
     check('Word Bank 밑줄 8곳 이상 (AI 표시와 겹친 곳은 표시가 앞)', pg.locator('.text .wb').count() >= 8)
     check('AI 표시 1개 (빨간 칠)', pg.locator('.text .mk').count() == 1)

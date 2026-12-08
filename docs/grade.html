@@ -109,6 +109,10 @@
   .mk sup{font:700 10px/1 system-ui,sans-serif; color:var(--red); margin-left:1px}
   .legend{display:flex; flex-wrap:wrap; gap:14px; margin:18px 0 0; font-size:12.5px; color:var(--muted)}
   .legend i{display:inline-block; width:22px; height:10px; border-radius:3px; margin-right:5px; vertical-align:-1px}
+  .nf{margin:0 0 16px; padding:12px 14px; border:1px solid var(--line2); border-radius:10px; background:#F7F9FC}
+  .nf h3{margin:0 0 6px; font-size:13px; color:var(--muted); font-weight:700}
+  .nf p{margin:0; font-size:14px; line-height:1.7; white-space:pre-wrap; color:var(--ink2)}
+  .nf p.none{color:var(--muted)}
   .wait{margin-top:14px; padding:10px 14px; border-radius:10px; background:var(--amber-soft); color:var(--amber); font-size:13px}
   .marks{list-style:none; margin:16px 0 0; padding:0; display:grid; gap:6px}
   .marks li{display:grid; grid-template-columns:24px auto 1fr; gap:4px 10px; align-items:baseline; padding:8px 12px; border-radius:10px; background:#F8F9FB; font-size:14px}
@@ -322,7 +326,7 @@ async function send(params) {
   return JSON.parse(await r.text());
 }
 
-let ALL = [], FORMS = {}, cls = localStorage.getItem("g_cls") || "", cur = null, saveTimer = null;
+let ALL = [], FORMS = {}, NF = {}, cls = localStorage.getItem("g_cls") || "", cur = null, saveTimer = null;
 
 async function load() {
   if (!KEY) { $("msg").innerHTML = '<div class="err">주소 뒤에 #k=열쇠 가 없습니다. 받은 채점 주소 그대로 여세요.</div>'; $("fresh").textContent = ""; return; }
@@ -334,6 +338,7 @@ async function load() {
   $("msg").innerHTML = "";
   ALL = d.students || [];
   FORMS = (d.forms && typeof d.forms === "object") ? d.forms : {};
+  NF = {};   // 반마다 받아 둔 글 (새로 고침 때 다시)
   const classes = [...new Set(ALL.map((s) => s.c))].sort();
   if (!classes.includes(cls)) cls = classes[0] || "";
   $("tabs").innerHTML = classes.map((c) => '<button data-c="' + esc(c) + '" class="' + (c === cls ? "on" : "") + '">' + esc(c) + (/^\d+$/.test(c) ? "반" : "") + '<span class="n">' + ALL.filter((s) => s.c === c).length + "</span></button>").join("");
@@ -361,7 +366,7 @@ function list() {
 }function show(first) {
   const s = cur, sc = score(s), g = s.g || {}, marks = marksOf(s);
   const chip = (ok, text) => '<span class="chip' + (ok ? " ok" : " no") + '">' + text + "</span>";
-  $("paper").innerHTML = "<h2>" + esc(s.nm) + "<small>" + esc(s.sid) + "</small></h2>" +
+  $("paper").innerHTML = (FORMS[s.c] ? '<div class="nf" id="nfBox"><h3>과세특 예시</h3><p id="nfText" class="none">불러오는 중…</p></div>' : "") + "<h2>" + esc(s.nm) + "<small>" + esc(s.sid) + "</small></h2>" +
     '<div class="meta">' + chip(!!s.dr, "1회차 " + (s.dr ? "✓ " + esc(when(s.dr)) : "미제출")) + chip(!!s.fn, "2회차 " + (s.fn ? "✓ " + esc(when(s.fn)) : "미제출")) +
     (sc.submitted ? '<span class="chip">문장 ' + sc.n + '개</span><span class="chip" title="' + esc(sc.used.join(", ")) + '">Word Bank ' + sc.used.length + "/" + BANK.length + "</span>" : "") +
     (/^https:\/\/(drive|docs)\.google\.com\//.test(s.pdf || "") ? '<a class="chip" href="' + esc(s.pdf) + '" target="_blank" rel="noopener noreferrer">최종 PDF ↗</a>' : "") + "</div>" +
@@ -398,6 +403,19 @@ function list() {
   sc.adj.forEach((a, k) => { rowsEl[k].querySelector(".r").value = a.r; rowsEl[k].querySelector(".p").value = a.p; });
   const err = $("errIn");
   if (first && err && !err.disabled) { err.focus(); err.select(); }
+  if (FORMS[s.c]) nfFill(s);
+}
+/* 학생 화면 맨 위 '과세특 예시' (#3850): 그 반 글을 nform 으로 한 번 받아 두고 글자로만(textContent) 넣음 */
+async function nfItems(c) {
+  if (!NF[c]) NF[c] = ask({ action: "nform", k: KEY, cls: c }).then((d) => (d && d.ok && d.items && typeof d.items === "object") ? d.items : {}).catch(() => { delete NF[c]; return null; });
+  return NF[c];
+}
+async function nfFill(s) {
+  const items = await nfItems(s.c), el = $("nfText");
+  if (!el || !cur || cur.sid !== s.sid) return;   // 그 사이 다른 학생으로 넘어감
+  const t = items ? String(items[s.sid] || "") : "";
+  el.textContent = items === null ? "불러오지 못했습니다 (새로 고침)" : (t || "없음");
+  el.className = t ? "" : "none";
 }
 /* 선생님이 글에서 직접 오류 자리를 고름: 고른 글자의 위치(글자 번호)를 '시작-끝'으로 ok 에 넣음 (AI 표시 번호 sup 은 세지 않음) */
 let selRange = null;
