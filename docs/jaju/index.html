@@ -70,6 +70,9 @@
   .btn.main { background: var(--ink); color: var(--navy-ink); }
   .btn.alt { background: var(--card); color: var(--ink); }
   .btn:disabled { opacity: .4; cursor: default; }
+  #req { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; padding: 8px; border: 1px solid var(--line); border-radius: 0; margin: 8px 0 4px; resize: vertical; }
+  #reqCard .btn { padding: 8px 12px; }
+  #reqCard .reqBtns { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
   .note { border-radius: 0; padding: 10px 12px; font-size: 14px; margin: 12px 0; border: 1px solid var(--line); }
   .note.warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn); }
   .note.ok { background: var(--ok-soft); color: var(--ok); }
@@ -199,6 +202,16 @@
       <div class="sub">줄인 판(하나만 고름) — 회색 취소선은 덜어 낸 부분이라 기록에 들어가지 않습니다. 실제 기록은 선생님이 확인한 뒤 들어갑니다.</div>
       <ul class="alts" id="alts" role="radiogroup" aria-label="줄인 판"></ul>
     </div>
+
+    <div class="card" id="reqCard">
+      <div class="row"><strong>수정 요청</strong><span class="sub" id="reqState"></span></div>
+      <p class="sub">위 글(행사 글·계기교육 문구·줄인 판)에 고칠 곳이 있으면 적어서 보내세요. 고르기 '제출'과 따로 담임 선생님께 갑니다. 마감 전에는 고쳐서 다시 보낼 수 있습니다.</p>
+      <textarea id="req" maxlength="1000" rows="4" placeholder="예: 둘째 행사 글의 활동 이름이 실제와 달라요. 실제는 …"></textarea>
+      <div class="sub" id="reqCount" style="text-align:right">0 / 1000</div>
+      <div class="reqBtns"><button type="button" class="btn alt" id="reqClear" hidden>요청 거두기</button>
+        <button type="button" class="btn main" id="reqSend">수정 요청 보내기</button></div>
+      <div id="reqMsg" class="note" hidden></div>
+    </div>
   </section>
   <p class="sub" style="text-align:center" id="ver"></p>
 </main>
@@ -214,7 +227,7 @@
 <script>
 "use strict";
 const CONFIG = {
-  version: "2026-12-11",
+  version: "2026-12-15",
   // Apps Script 웹 앱 주소(…/exec). 배포한 뒤 여기 한 곳에 넣습니다.
   // 자치자율 고르기 서버(이 PC: %LOCALAPPDATA%/SchoolAgent/jaju_pick/gas_deploy, 2026-12-11 배포)
   scriptUrl: "https://script.google.com/macros/s/AKfycby-df0Ewm05R5ySeeoHIKZdlzsgnDShhnQVkY3WxwkM7TgSQP3E7F7cf8dawtrjdaSljQ/exec"
@@ -233,8 +246,11 @@ const state = {
   altPick: null,    // 지금 화면에서 고른 판 id
   altSaved: null,   // 서버에 저장된 판 id
   evOrder: "date",  // 행사 순서(#3736): 지금 화면에서 고른 것 "date"|"career"
-  evSaved: "date"   // 서버에 저장된 행사 순서
+  evSaved: "date",  // 서버에 저장된 행사 순서
+  req: null,        // 서버에 저장된 수정 요청 {text, at}(#4169)
+  reqBusy: false
 };
+const REQ_MAX = 1000;
 const ALT_LEAD = "행사 글만으로 기록 칸(1,500바이트)을 넘어요. 아래 줄인 판 가운데 하나를 고르세요.";
 
 // 바이트 셈: 나이스와 같게(줄바꿈 2, 영문·숫자·기호 1, 그 밖(한글 등) 3). 화면·서버·pick.py 세 곳 같은 함수.
@@ -420,6 +436,7 @@ function showEnded(deadline) {
   state.alt = null; state.altPick = null; state.altSaved = null;
   $("opts").textContent = ""; $("merged").textContent = "";
   $("origList").textContent = ""; $("alts").textContent = ""; $("who").textContent = state.label;
+  state.req = null; $("req").value = "";
   $("loading").hidden = true;
   $("app").hidden = true;
   $("foot").hidden = true;
@@ -737,6 +754,62 @@ async function submit() {
   render();
 }
 
+/* ---------- 수정 요청(#4169): 고르기와 따로 보냄 ---------- */
+function setReqMsg(kind, msg) {
+  const el = $("reqMsg");
+  if (!msg) { el.hidden = true; return; }
+  el.className = "note " + kind;
+  el.textContent = msg;
+  el.hidden = false;
+}
+function renderReq() {
+  const v = $("req").value;
+  const saved = state.req ? state.req.text : "";
+  $("reqCount").textContent = v.length.toLocaleString("ko-KR") + " / " + REQ_MAX.toLocaleString("ko-KR");
+  $("reqState").textContent = state.req ? "보냄 · " + fmtTime(state.req.at) : "";
+  const off = state.closed || state.reqBusy;
+  $("req").disabled = off;
+  $("reqSend").disabled = off || !v.trim() || v.trim() === saved;
+  $("reqSend").textContent = state.reqBusy ? "보내는 중…" : (state.req ? "고쳐서 다시 보내기" : "수정 요청 보내기");
+  $("reqClear").hidden = !state.req;
+  $("reqClear").disabled = off;
+}
+async function sendReq(clear) {
+  if (state.closed || state.reqBusy) return;
+  const text = clear ? "" : $("req").value.trim();
+  if (!clear && !text) return;
+  if (text.length > REQ_MAX) { setReqMsg("warn", REQ_MAX + "자까지 쓸 수 있습니다."); return; }
+  state.reqBusy = true;
+  setReqMsg("", "");
+  renderReq();
+  let res = null;
+  try { res = await sendToServer({ action: "req", t: state.token, text: text }); }
+  catch (e) { res = null; }
+  state.reqBusy = false;
+  if (res && res.result === "OK") {
+    state.req = res.req && typeof res.req.text === "string" ? { text: res.req.text, at: res.req.at || res.at } : null;
+    $("req").value = state.req ? state.req.text : "";
+    setReqMsg("ok", clear ? "수정 요청을 거두었습니다." : "수정 요청을 보냈습니다. 담임 선생님이 확인합니다.");
+  } else if (res && res.result === "CLOSED") {
+    showEnded(res.deadline || (state.data && state.data.deadline));
+    return;
+  } else if (res && res.result === "NOT_FOUND") {
+    showFatal("링크가 올바르지 않습니다. 받은 링크를 다시 눌러 주세요.");
+    return;
+  } else if (res && res.result === "BAD") {
+    setReqMsg("warn", "보내지 못했습니다. " + REQ_MAX + "자 안쪽으로 줄여 다시 보내세요.");
+  } else {
+    setReqMsg("warn", "보내지 못했습니다. 인터넷 연결을 확인하고 다시 보내세요. (쓴 글은 그대로 있습니다)");
+  }
+  renderReq();
+}
+function startReq(d) {
+  const q = d && d.req;
+  state.req = q && typeof q.text === "string" && q.text ? { text: q.text.slice(0, REQ_MAX), at: q.at || null } : null;
+  $("req").value = state.req ? state.req.text : "";
+  renderReq();
+}
+
 async function start() {
   $("ver").textContent = "판 " + CONFIG.version;
   const hp = hashParams();
@@ -776,6 +849,7 @@ async function start() {
   $("app").hidden = false;
   if (state.closed) { showEnded(state.data.deadline); return; }
   render();
+  startReq(d);
   scheduleEnd();
 }
 // 화면을 연 채로 마감 시각이 지나면 끝 화면으로 바꿉니다(하루 안쪽일 때만 예약).
@@ -809,9 +883,13 @@ function startAlt(d) {
   $("app").hidden = false;
   if (state.closed) { showEnded(state.data.deadline); return; }
   render();
+  startReq(d);
   scheduleEnd();
 }
 
+$("req").addEventListener("input", () => { setReqMsg("", ""); renderReq(); });
+$("reqSend").addEventListener("click", () => sendReq(false));
+$("reqClear").addEventListener("click", () => sendReq(true));
 $("opts").addEventListener("click", (ev) => {
   const b = ev.target.closest("button.opt");
   if (b && !b.disabled) toggle(b.dataset.id);
