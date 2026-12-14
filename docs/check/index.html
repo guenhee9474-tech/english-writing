@@ -10,6 +10,8 @@
   생기부 글 확인 — 학생 휴대폰 화면. 자기 글만 보고 '확인 및 제출' 또는 '수정 요청'을 보냅니다.
   들어오는 길 두 가지(서버는 tools/record_check/gas 의 같은 코드를 쓰임마다 따로 배포):
     주소에 #t=<토큰> 이 있으면  → 토큰 학생(진로 확인 #4007, 하이톡 링크). CONFIG.servers.token 으로.
+    주소에 #g=<토큰> 이 있으면  → 링크 학생(과세특 #4134, 리로스쿨 개인별 공지). CONFIG.servers.login 으로,
+                                  로그인 학생과 똑같이 지킴(반별 열기·한 기기·20분·복사 막기).
     없으면                      → 로그인(과세특 확인 #4004: 이름·학번·연락처 뒷 4자리). CONFIG.servers.login 으로.
   이 파일은 공개 저장소에 있으므로 학생 자료를 넣지 않습니다. 자료는 서버에서 받아 옵니다.
   뒷 4자리·토큰은 이 화면 메모리에만 두고(저장소에 남기지 않음) 요청마다 POST 본문으로만 보냅니다.
@@ -80,6 +82,7 @@
   <div id="loading" class="card sub" hidden>불러오는 중…</div>
 
   <div id="fatal" class="note warn" hidden></div>
+  <button id="again" type="button" class="btn main wide" hidden>다시 들어오기</button>
 
   <form id="login" class="card" autocomplete="off" novalidate>
     <div class="headrow"><span>본인 확인</span></div>
@@ -136,7 +139,7 @@
 <script>
 "use strict";
 const CONFIG = {
-  version: "2026-12-14",
+  version: "2026-12-14b",
   // 서버(비어 있으면 '준비 중'). login = 과세특(이름·학번·뒷자리), token = 진로(#t= 링크). 2026-12-14 배포
   // 이 PC: %LOCALAPPDATA%/SchoolAgent/seteuk_check/gas_deploy, jinro_check/gas_deploy
   servers: {
@@ -151,7 +154,7 @@ const CONFIG = {
   ],
 };
 const $ = (id) => document.getElementById(id);
-const state = { cred: null, busy: false, data: null, url: "", name: "", endAt: 0, pingTimer: 0, tickTimer: 0 };
+const state = { cred: null, busy: false, data: null, url: "", name: "", endAt: 0, pingTimer: 0, tickTimer: 0, link: "" };
 // 기기 열쇠: 이 기기를 나타내는 무작위 값(학생 정보 없음). 한 기기 한 학번·한 학번 한 기기를 서버가 봄(#4038).
 function deviceId() {
   let d = "";
@@ -168,8 +171,10 @@ function deviceId() {
 function readHash() {
   const q = new URLSearchParams(String(location.hash || "").replace(/^#/, ""));
   const t = q.get("t") || "";
+  const g = q.get("g") || "";
   const n = q.get("n") || "";
-  return { t: /^[A-Za-z0-9_-]{16,80}$/.test(t) ? t : (t ? "bad" : ""), n: /^\d학년 \d{1,2}반 \d{1,3}번$/.test(n) ? n : "" };
+  const ok = (v) => /^[A-Za-z0-9_-]{16,80}$/.test(v) ? v : (v ? "bad" : "");
+  return { t: ok(t), g: ok(g), n: /^\d학년 \d{1,2}반 \d{1,3}번$/.test(n) ? n : "" };
 }
 function sidFromLabel(label) {
   const m = /^(\d)학년 (\d{1,2})반 (\d{1,3})번$/.exec(String(label || ""));
@@ -340,8 +345,17 @@ async function ping() {
 }
 function kickOut(msg) {
   clearAll();
+  if (state.link) return linkStop(msg);
   show("login");
   loginMsg(msg);
+}
+// 링크 학생(#g=): 로그인 칸 대신 안내 + '다시 들어오기'
+function linkStop(msg) {
+  clearAll();
+  show("none");
+  $("fatal").textContent = msg;
+  $("fatal").hidden = false;
+  $("again").hidden = false;
 }
 function veil(on) {
   if (!document.body.classList.contains("guard")) return;
@@ -380,7 +394,8 @@ function setBusy(on) {
 
 function failText(r) {
   switch (r && r.result) {
-    case "NO": return "이름·학번·연락처 뒷 4자리가 맞지 않아요. 5번 틀리면 잠기니, 계속 안 되면 선생님께 말씀드리세요.";
+    case "NO": return state.link ? "이 링크로는 들어올 수 없어요. 리로스쿨 개인별 공지의 링크를 그대로 눌렀는지 확인하고, 안 되면 선생님께 말씀드리세요."
+                                 : "이름·학번·연락처 뒷 4자리가 맞지 않아요. 5번 틀리면 잠기니, 계속 안 되면 선생님께 말씀드리세요.";
     case "LOCKED": return "여러 번 틀려서 잠겼어요. 선생님께 풀어 달라고 말씀드리세요.";
     case "NOTOPEN": return "지금은 열려 있지 않아요. 선생님이 수업 시간에 열어 주면 들어올 수 있어요.";
     case "DUP": return "이 학번은 다른 기기에서 열려 있어요. 선생님께 말씀드리세요.";
@@ -444,6 +459,17 @@ function fatal(text) {
   $("fatal").hidden = false;
 }
 
+async function linkLogin() {
+  show("loading");
+  $("fatal").hidden = true; $("again").hidden = true;
+  let r;
+  try { r = await sendToServer({ action: "login", g: state.link, d: deviceId() }); }
+  catch (e) { r = null; }
+  if (r && r.result === "OK" && r.s && r.x) { state.cred = { s: r.s, x: r.x }; state.name = r.wm || ""; return render(r); }
+  if (r && r.result === "CLOSED") return showEnded(r.deadline);
+  linkStop(failText(r));
+}
+
 async function tokenLogin(retry) {
   show("loading");
   $("netErr").hidden = true;
@@ -462,7 +488,7 @@ function init() {
   setAiMark();
   const h = readHash();
   state.url = h.t ? CONFIG.servers.token : CONFIG.servers.login;
-  if (h.t === "bad") return fatal("링크가 잘렸거나 바뀌었어요. 선생님께 받은 링크를 그대로 눌러 주세요.");
+  if (h.t === "bad" || h.g === "bad") return fatal("링크가 잘렸거나 바뀌었어요. 선생님께 받은 링크를 그대로 눌러 주세요.");
   if (!state.url) return fatal("아직 준비 중이에요. 선생님 안내를 기다려 주세요.");
   $("okBtn").addEventListener("click", () => doSubmit("ok"));
   $("editBtn").addEventListener("click", () => setEditing(true));
@@ -477,9 +503,16 @@ function init() {
   $("login").addEventListener("submit", doLogin);
   $("logout").addEventListener("click", () => {
     if (state.cred && state.cred.x) sendToServer({ action: "logout", s: state.cred.s, x: state.cred.x }).catch(() => {});
+    if (state.link) return linkStop("나갔어요. 다시 보려면 아래 '다시 들어오기'를 누르세요.");
     clearAll(); show("login"); $("inName").focus();
   });
   setupGuard();
+  if (h.g) {   // 링크 학생: 주소의 토큰을 지우고(뒤로 가기·화면 공유로 새지 않게) 메모리에만
+    state.link = h.g;
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* 그대로 */ }
+    $("again").addEventListener("click", () => { if (!state.busy) linkLogin(); });
+    return linkLogin();
+  }
   ["inSid", "inPin"].forEach((id) => $(id).addEventListener("input", (e) => { e.target.value = e.target.value.replace(/[^0-9]/g, ""); }));
   show("login");
 }
