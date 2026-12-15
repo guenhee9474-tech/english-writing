@@ -141,7 +141,7 @@
 <script>
 "use strict";
 const CONFIG = {
-  version: "2026-12-15",
+  version: "2026-12-15b",
   // 서버(비어 있으면 '준비 중'). login = 과세특(이름·학번·뒷자리), token = 진로(#t= 링크). 2026-12-14 배포
   // 이 PC: %LOCALAPPDATA%/SchoolAgent/seteuk_check/gas_deploy, jinro_check/gas_deploy
   servers: {
@@ -300,6 +300,7 @@ function render(d) {
     : d.deadline ? "마감: " + fmtTime(d.deadline) : "";
   // 동아리(#4387): '확인함' 하나만, 수정 요청 없음
   $("editBtn").hidden = !!d.okOnly;
+  if (d.okOnly) $("lead").textContent = "생활기록부에 들어갈 내 글을 끝까지 읽고 '확인함'을 눌러 주세요.";
   $("okBtn").textContent = d.okOnly ? "확인함" : "확인 및 제출";
   $("actNote").textContent = d.okOnly ? "글을 끝까지 읽고 '확인함'을 눌러 주세요. 고칠 곳이 있으면 선생님께 직접 말씀드리세요."
     : "마감 전에는 다시 보낼 수 있고, 마지막에 보낸 것이 남습니다. 실제 기록은 선생님이 확인한 뒤 들어갑니다.";
