@@ -137,6 +137,13 @@
         <button type="button" class="btn main" id="okBtn">확인 및 제출</button>
         <button type="button" class="btn alt" id="editBtn">수정 요청</button>
       </div>
+      <div id="askBox" hidden>
+        <p>앞서 낸 수정 요청은 선생님께 전해졌어요. 이 글 그대로 확인할까요?</p>
+        <div class="btns">
+          <button type="button" class="btn alt" id="askNoBtn">취소</button>
+          <button type="button" class="btn main" id="askYesBtn">그대로 확인</button>
+        </div>
+      </div>
       <div id="editBox" hidden>
         <label for="req">고칠 곳과 까닭 (1000자까지)</label>
         <textarea id="req" maxlength="1000" placeholder="예: 2학기 둘째 문장의 발표 주제가 실제와 달라요. 실제 주제는 …"></textarea>
@@ -146,7 +153,7 @@
           <button type="button" class="btn main" id="sendEditBtn">수정 요청 보내기</button>
         </div>
       </div>
-      <p class="sub" id="actNote">마감 전에는 다시 보낼 수 있고, 마지막에 보낸 것이 남습니다. 실제 기록은 선생님이 확인한 뒤 들어갑니다.</p>
+      <p class="sub" id="actNote">마감 전에는 다시 보낼 수 있고, 앞서 보낸 수정 요청도 선생님께 남습니다. 실제 기록은 선생님이 확인한 뒤 들어갑니다.</p>
     </div>
     <button type="button" class="btn alt wide" id="logout">나가기</button>
   </section>
@@ -156,7 +163,7 @@
 <script>
 "use strict";
 const CONFIG = {
-  version: "2026-12-16",
+  version: "2026-12-16b",
   // 서버(비어 있으면 '준비 중'). login = 과세특(이름·학번·뒷자리), token = 진로(#t= 링크). 2026-12-14 배포
   // 이 PC: %LOCALAPPDATA%/SchoolAgent/seteuk_check/gas_deploy, jinro_check/gas_deploy
   servers: {
@@ -311,6 +318,15 @@ function renderMine(m) {
     q.textContent = m.text;
     box.appendChild(q);
   }
+  if (m.kind === "ok" && m.asked) {   // 확인했어도 앞서 낸 수정 요청은 남아 있음(#4557)
+    const c = document.createElement("div");
+    c.style.marginTop = "8px";
+    c.textContent = "앞서 낸 수정 요청 · " + fmtTime(m.asked.at);
+    const q = document.createElement("div");
+    q.className = "mine-req";
+    q.textContent = m.asked.text;
+    box.append(c, q);
+  }
   box.hidden = false;
 }
 
@@ -385,7 +401,7 @@ function render(d) {
     : LEAD;
   $("okBtn").textContent = d.okOnly ? "확인함" : hasAlts() ? "이 글로 확인함" : "확인 및 제출";
   $("actNote").textContent = d.okOnly ? "글을 끝까지 읽고 '확인함'을 눌러 주세요. 고칠 곳이 있으면 선생님께 직접 말씀드리세요."
-    : "마감 전에는 다시 보낼 수 있고, 마지막에 보낸 것이 남습니다. 실제 기록은 선생님이 확인한 뒤 들어갑니다.";
+    : "마감 전에는 다시 보낼 수 있고, 앞서 보낸 수정 요청도 선생님께 남습니다. 실제 기록은 선생님이 확인한 뒤 들어갑니다.";
   const box = $("texts");
   box.replaceChildren();
   (d.texts || []).forEach((x) => {
@@ -488,7 +504,18 @@ function setupGuard() {
   ["pointerdown", "keydown"].forEach((t) => document.addEventListener(t, () => { if (document.hasFocus() && !document.hidden) veil(false); }));
 }
 
+function setAsking(on) {
+  $("askBox").hidden = !on;
+  $("choose").hidden = on;
+}
+// 확인 단추: 마지막에 낸 것이 수정 요청이면 한 번 알리고 냄
+function clickOk() {
+  if (state.busy) return;
+  if (state.data && state.data.mine && state.data.mine.kind === "edit") return setAsking(true);
+  doSubmit("ok");
+}
 function setEditing(on) {
+  $("askBox").hidden = true;
   $("editBox").hidden = !on;
   $("choose").hidden = on;
   if (on) $("req").focus();
@@ -496,7 +523,7 @@ function setEditing(on) {
 function updateCount() { $("reqCount").textContent = $("req").value.length + " / 1000"; }
 function setBusy(on) {
   state.busy = on;
-  ["loginBtn", "okBtn", "editBtn", "sendEditBtn", "cancelBtn"].forEach((id) => { $(id).disabled = on; });
+  ["loginBtn", "okBtn", "editBtn", "sendEditBtn", "cancelBtn", "askYesBtn", "askNoBtn"].forEach((id) => { $(id).disabled = on; });
   document.querySelectorAll("#alts input").forEach((el) => { el.disabled = on; });
   syncAlt();
 }
@@ -548,6 +575,7 @@ async function doSubmit(kind) {
   catch (e) { r = null; }
   setBusy(false);
   if (r && r.result === "OK") {
+    state.data.mine = r.mine;
     renderMine(r.mine);
     setEditing(false);
     $("req").value = ""; updateCount();
@@ -612,7 +640,9 @@ function init() {
   state.url = h.d ? CONFIG.servers.dongari : h.t ? CONFIG.servers.token : CONFIG.servers.login;
   if (h.t === "bad" || h.g === "bad" || h.d === "bad") return fatal("링크가 잘렸거나 바뀌었어요. 선생님께 받은 링크를 그대로 눌러 주세요.");
   if (!state.url) return fatal("아직 준비 중이에요. 선생님 안내를 기다려 주세요.");
-  $("okBtn").addEventListener("click", () => doSubmit("ok"));
+  $("okBtn").addEventListener("click", clickOk);
+  $("askYesBtn").addEventListener("click", () => doSubmit("ok"));
+  $("askNoBtn").addEventListener("click", () => setAsking(false));
   $("editBtn").addEventListener("click", () => setEditing(true));
   $("cancelBtn").addEventListener("click", () => setEditing(false));
   $("sendEditBtn").addEventListener("click", () => doSubmit("edit"));
