@@ -10,6 +10,7 @@
   생기부 글 확인 — 학생 휴대폰 화면. 자기 글만 보고 '확인 및 제출' 또는 '수정 요청'을 보냅니다.
   들어오는 길 두 가지(서버는 tools/record_check/gas 의 같은 코드를 쓰임마다 따로 배포):
     주소에 #t=<토큰> 이 있으면  → 토큰 학생(진로 확인 #4007, 하이톡 링크). CONFIG.servers.token 으로.
+      안이 여러 개인 학생(서버 답 alts, #4464): 안마다 이름·들어간 활동·빠진 활동·글을 펼쳐 읽고 하나를 골라 '이 글로 확인함'.
     주소에 #g=<토큰> 이 있으면  → 링크 학생(과세특 #4134, 리로스쿨 개인별 공지). CONFIG.servers.login 으로,
                                   로그인 학생과 똑같이 지킴(반별 열기·한 기기·20분·복사 막기).
     주소에 #d=<토큰> 이 있으면  → 동아리 학생(#4387). CONFIG.servers.dongari 로. 토큰 학생과 같고 '확인함' 하나,
@@ -56,6 +57,15 @@
   .note.warn { color: var(--warn); border-color: var(--warn); }
   .note.ok { background: var(--head); }
   .text { white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; font-size: 15px; line-height: 1.8; }
+  .opt { border: 1px solid var(--line); margin: 8px 0; }
+  .opt.on { border: 2px solid var(--ink); }
+  .opt > label { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 13px 12px; font-size: 16px; cursor: pointer; }
+  .opt input { width: 20px; height: 20px; margin: 2px 0 0; padding: 0; flex: none; accent-color: var(--ink); }
+  .opt .rec { font-weight: 400; font-size: 14px; color: var(--sub); }
+  .opt summary { padding: 10px 12px; font-size: 14px; border-top: 1px solid var(--line); cursor: pointer; }
+  .opt .inner { padding: 2px 12px 12px; }
+  .opt .inner p { margin: 0 0 6px; font-size: 14px; }
+  .opt .inner .text { margin-top: 10px; }
   .count { text-align: right; font-size: 13px; color: var(--sub); }
   .mine-req { white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid var(--line); padding-left: 8px; margin-top: 6px; }
   [hidden] { display: none !important; }
@@ -112,12 +122,17 @@
     </div>
     <div id="mine" class="note ok" hidden></div>
     <div id="texts"></div>
+    <div id="altCard" class="card" hidden>
+      <div class="headrow"><span>진로활동 특기사항 고르기</span></div>
+      <div id="alts" role="radiogroup" aria-label="진로활동 특기사항 고르기"></div>
+    </div>
     <div id="empty" class="note" hidden>아직 올라온 글이 없어요. 선생님께 말씀드리세요.</div>
 
     <div id="netErr" class="note warn" hidden></div>
 
     <div class="card" id="actCard">
       <div class="headrow"><span>내 확인</span></div>
+      <p id="picked" hidden></p>
       <div class="btns" id="choose">
         <button type="button" class="btn main" id="okBtn">확인 및 제출</button>
         <button type="button" class="btn alt" id="editBtn">수정 요청</button>
@@ -141,7 +156,7 @@
 <script>
 "use strict";
 const CONFIG = {
-  version: "2026-12-15b",
+  version: "2026-12-16",
   // 서버(비어 있으면 '준비 중'). login = 과세특(이름·학번·뒷자리), token = 진로(#t= 링크). 2026-12-14 배포
   // 이 PC: %LOCALAPPDATA%/SchoolAgent/seteuk_check/gas_deploy, jinro_check/gas_deploy
   servers: {
@@ -157,7 +172,7 @@ const CONFIG = {
   ],
 };
 const $ = (id) => document.getElementById(id);
-const state = { cred: null, busy: false, data: null, url: "", name: "", endAt: 0, pingTimer: 0, tickTimer: 0, link: "", viewTimer: 0 };
+const state = { cred: null, busy: false, data: null, url: "", name: "", endAt: 0, pingTimer: 0, tickTimer: 0, link: "", viewTimer: 0, alt: "" };
 // 기기 열쇠: 이 기기를 나타내는 무작위 값(학생 정보 없음). 한 기기 한 학번·한 학번 한 기기를 서버가 봄(#4038).
 function deviceId() {
   let d = "";
@@ -260,7 +275,8 @@ function clearAll() {
   clearTimeout(state.viewTimer);
   document.body.classList.remove("guard", "veil");
   $("veilMsg").hidden = true;
-  state.cred = null; state.data = null; state.name = ""; state.endAt = 0;
+  state.cred = null; state.data = null; state.name = ""; state.endAt = 0; state.alt = "";
+  $("alts").replaceChildren(); $("altCard").hidden = true; $("picked").textContent = "";
   $("inPin").value = "";
   $("texts").replaceChildren(); $("who").textContent = ""; $("mine").textContent = "";
   $("req").value = ""; updateCount();
@@ -279,8 +295,16 @@ function renderMine(m) {
   const head = document.createElement("div");
   head.style.fontWeight = "700";
   const okOnly = !!(state.data && state.data.okOnly);
-  head.textContent = (m.kind === "ok" ? (okOnly ? "확인함" : "확인 및 제출함") : "수정 요청 보냄") + " · " + fmtTime(m.at);
+  const alts = (state.data && state.data.alts) || [];
+  head.textContent = (m.kind === "ok" ? (okOnly || alts.length ? "확인함" : "확인 및 제출함") : "수정 요청 보냄") + " · " + fmtTime(m.at);
+  if (m.stale) head.textContent = "글이 바뀌었어요. 다시 읽고 확인해 주세요.";
   box.appendChild(head);
+  const picked = m.stale ? null : alts.find((a) => a.id === m.alt);
+  if (picked) {
+    const p = document.createElement("div");
+    p.textContent = "고른 글: " + altName(picked);
+    box.appendChild(p);
+  }
   if (m.kind === "edit" && m.text) {
     const q = document.createElement("div");
     q.className = "mine-req";
@@ -288,6 +312,62 @@ function renderMine(m) {
     box.appendChild(q);
   }
   box.hidden = false;
+}
+
+/* ---------- 안 고르기(#4464) ---------- */
+const LEAD = $("lead").textContent;
+function altName(a) { return a.id + ". " + a.label; }
+function hasAlts() { return !!(state.data && state.data.alts && state.data.alts.length); }
+function renderAlts(d) {
+  const alts = d.alts || [];
+  const box = $("alts");
+  // 다시 그릴 때: 낸 답이 있으면 그 안, 없으면 고르던 안(글이 바뀌었으면 처음부터)
+  state.alt = d.mine && !d.mine.stale && alts.some((a) => a.id === d.mine.alt) ? d.mine.alt : "";
+  box.replaceChildren();
+  $("altCard").hidden = !alts.length;
+  alts.forEach((a) => {
+    const item = document.createElement("div");
+    item.className = "opt";
+    item.dataset.id = a.id;
+    const label = document.createElement("label");
+    const radio = document.createElement("input");
+    radio.type = "radio"; radio.name = "alt"; radio.value = a.id;
+    radio.checked = a.id === state.alt;
+    const name = document.createElement("span");
+    name.textContent = altName(a);
+    if (a.id === "A") {
+      const rec = document.createElement("span");
+      rec.className = "rec"; rec.textContent = " (선생님 추천)";
+      name.appendChild(rec);
+    }
+    label.append(radio, name);
+    const det = document.createElement("details");
+    const sum = document.createElement("summary"); sum.textContent = "펼쳐 읽기";
+    det.addEventListener("toggle", () => { sum.textContent = det.open ? "접기" : "펼쳐 읽기"; });
+    const inner = document.createElement("div");
+    inner.className = "inner";
+    [["들어간 활동", a.in], ["빠진 활동", a.out]].forEach(([cap, list]) => {
+      const p = document.createElement("p");
+      const b = document.createElement("b"); b.textContent = cap + ": ";
+      p.append(b, (list || []).join(", ") || "없음");
+      inner.appendChild(p);
+    });
+    const text = document.createElement("div");
+    text.className = "text"; text.textContent = a.text;
+    inner.appendChild(text);
+    det.append(sum, inner);
+    radio.addEventListener("change", () => { state.alt = a.id; det.open = true; syncAlt(); });
+    item.append(label, det);
+    box.appendChild(item);
+  });
+  syncAlt();
+}
+function syncAlt() {
+  const a = hasAlts() ? state.data.alts.find((x) => x.id === state.alt) : null;
+  document.querySelectorAll("#alts .opt").forEach((el) => el.classList.toggle("on", !!a && el.dataset.id === a.id));
+  $("picked").hidden = !hasAlts();
+  $("picked").textContent = a ? "고른 글: " + altName(a) : "위에서 글 하나를 골라 주세요.";
+  $("okBtn").disabled = state.busy || (hasAlts() && !a);
 }
 
 function render(d) {
@@ -300,8 +380,10 @@ function render(d) {
     : d.deadline ? "마감: " + fmtTime(d.deadline) : "";
   // 동아리(#4387): '확인함' 하나만, 수정 요청 없음
   $("editBtn").hidden = !!d.okOnly;
-  if (d.okOnly) $("lead").textContent = "생활기록부에 들어갈 내 글을 끝까지 읽고 '확인함'을 눌러 주세요.";
-  $("okBtn").textContent = d.okOnly ? "확인함" : "확인 및 제출";
+  $("lead").textContent = d.okOnly ? "생활기록부에 들어갈 내 글을 끝까지 읽고 '확인함'을 눌러 주세요."
+    : hasAlts() ? "생활기록부에 들어갈 진로활동 글이 " + d.alts.length + "가지 있어요. 펼쳐 읽고 하나를 고른 뒤 '이 글로 확인함'을 누르세요. 고칠 곳이 있으면 '수정 요청'을 보내세요."
+    : LEAD;
+  $("okBtn").textContent = d.okOnly ? "확인함" : hasAlts() ? "이 글로 확인함" : "확인 및 제출";
   $("actNote").textContent = d.okOnly ? "글을 끝까지 읽고 '확인함'을 눌러 주세요. 고칠 곳이 있으면 선생님께 직접 말씀드리세요."
     : "마감 전에는 다시 보낼 수 있고, 마지막에 보낸 것이 남습니다. 실제 기록은 선생님이 확인한 뒤 들어갑니다.";
   const box = $("texts");
@@ -320,7 +402,8 @@ function render(d) {
     card.append(head, body);
     box.appendChild(card);
   });
-  $("empty").hidden = (d.texts || []).some((x) => x.text);
+  $("empty").hidden = hasAlts() || (d.texts || []).some((x) => x.text);
+  renderAlts(d);
   renderMine(d.mine);
   setEditing(false);
   show("app");
@@ -414,6 +497,8 @@ function updateCount() { $("reqCount").textContent = $("req").value.length + " /
 function setBusy(on) {
   state.busy = on;
   ["loginBtn", "okBtn", "editBtn", "sendEditBtn", "cancelBtn"].forEach((id) => { $(id).disabled = on; });
+  document.querySelectorAll("#alts input").forEach((el) => { el.disabled = on; });
+  syncAlt();
 }
 
 function failText(r) {
@@ -454,10 +539,12 @@ async function doSubmit(kind) {
   if (state.busy || !state.cred) return;
   const text = kind === "edit" ? $("req").value.trim() : "";
   if (kind === "edit" && !text) { $("netErr").textContent = "고칠 곳을 적어 주세요."; $("netErr").hidden = false; return; }
+  if (kind === "ok" && hasAlts() && !state.alt) return;
   $("netErr").hidden = true;
   setBusy(true);
   let r;
-  try { r = await sendToServer(Object.assign({ action: "submit", kind, text }, state.cred)); }
+  const pick = hasAlts() ? { a: state.alt, v: state.data.v || "" } : {};
+  try { r = await sendToServer(Object.assign({ action: "submit", kind, text }, pick, state.cred)); }
   catch (e) { r = null; }
   setBusy(false);
   if (r && r.result === "OK") {
@@ -468,6 +555,15 @@ async function doSubmit(kind) {
     return;
   }
   if (r && r.result === "CLOSED") return showEnded(r.deadline);
+  if (r && r.result === "CHANGED") {   // 읽는 사이 선생님이 글을 고침: 새 글을 다시 보여 줌(적던 수정 요청은 남김)
+    await tokenLogin(false);
+    if (state.data) {
+      $("netErr").textContent = "보내기 전에 글이 바뀌었어요. 새 글을 읽고 다시 눌러 주세요.";
+      $("netErr").hidden = false;
+      $("netErr").scrollIntoView({ block: "center" });
+    }
+    return;
+  }
   if (r && r.result === "VIEW_OVER") return fatal(viewOverText());
   if (r && ["NO", "LOCKED", "EXPIRED", "NOTOPEN"].includes(r.result)) {
     if (state.cred.t) return fatal("이 링크로는 확인할 수 없어요. 선생님께 새 링크를 받아 주세요.");
