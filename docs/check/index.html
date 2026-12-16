@@ -163,7 +163,7 @@
 <script>
 "use strict";
 const CONFIG = {
-  version: "2026-12-16b",
+  version: "2026-12-16c",
   // 서버(비어 있으면 '준비 중'). login = 과세특(이름·학번·뒷자리), token = 진로(#t= 링크). 2026-12-14 배포
   // 이 PC: %LOCALAPPDATA%/SchoolAgent/seteuk_check/gas_deploy, jinro_check/gas_deploy
   servers: {
@@ -511,7 +511,7 @@ function setAsking(on) {
 // 확인 단추: 마지막에 낸 것이 수정 요청이면 한 번 알리고 냄
 function clickOk() {
   if (state.busy) return;
-  if (state.data && state.data.mine && state.data.mine.kind === "edit") return setAsking(true);
+  if (state.data && state.data.mine && state.data.mine.kind === "edit" && !state.data.mine.stale) return setAsking(true);
   doSubmit("ok");
 }
 function setEditing(on) {
@@ -570,7 +570,7 @@ async function doSubmit(kind) {
   $("netErr").hidden = true;
   setBusy(true);
   let r;
-  const pick = hasAlts() ? { a: state.alt, v: state.data.v || "" } : {};
+  const pick = hasAlts() ? { a: state.alt, v: state.data.v || "" } : state.data.h ? { h: state.data.h } : {};
   try { r = await sendToServer(Object.assign({ action: "submit", kind, text }, pick, state.cred)); }
   catch (e) { r = null; }
   setBusy(false);
